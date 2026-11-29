@@ -14,6 +14,7 @@ import {
   deleteUpload,
   saveUpload,
   StorageNotConfiguredError,
+  UploadTooLargeError,
 } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -41,6 +42,12 @@ function revalidateSite() {
 }
 
 function failure(error: unknown, action: "saved" | "removed") {
+  if (error instanceof UploadTooLargeError) {
+    return NextResponse.json(
+      { ok: false, error: error.message },
+      { status: 413 },
+    );
+  }
   if (error instanceof StorageNotConfiguredError) {
     return NextResponse.json(
       { ok: false, error: error.message },

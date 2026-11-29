@@ -164,7 +164,9 @@ Create a Vercel Blob store, connect it to the project and set `BLOB_READ_WRITE_T
 
 Two R2 buckets are bound in `wrangler.jsonc`. `ASHRAM_DATA` stays private: it holds events, festivals, gallery metadata, the member list and every form submission, including phone numbers. `ASHRAM_MEDIA` is public and serves uploaded photographs from `R2_PUBLIC_URL`. Do not make `ASHRAM_DATA` public.
 
-`lib/storage.ts` tries R2 first, then Vercel Blob, then the local filesystem, so the same build runs on either host.
+Where R2 is not enabled, the same content is stored in the D1 database instead: JSON documents and uploaded photographs go into an `objects` table, and photographs are served from `/api/media/<filename>`. The preview Worker uses this path; apply the migration with `npx wrangler d1 migrations apply ashram-data-db-preview --remote -c wrangler.preview.jsonc` before deploying.
+
+`lib/storage.ts` tries R2 first, then D1, then Vercel Blob, then the local filesystem, so the same build runs on either host.
 
 ## Deploying
 

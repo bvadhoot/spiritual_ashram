@@ -40,6 +40,7 @@ export function EventCard({ event, variant = "compact", className }: EventCardPr
               alt={event.imageAlt ?? event.title}
               fill
               sizes="(min-width: 640px) 216px, 100vw"
+              unoptimized={event.image.startsWith("/api/media/")}
               className="object-cover transition-transform duration-700 group-hover:scale-[1.04]"
             />
             <div

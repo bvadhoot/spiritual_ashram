@@ -31,7 +31,10 @@ export function SiteLogo({
             alt="Portrait of Poojya Sri Dr. Basavalinga Avadhoota"
             fill
             sizes="56px"
-            unoptimized={/^https?:\/\//.test(logoSrc)}
+            unoptimized={
+              /^https?:\/\//.test(logoSrc) ||
+              logoSrc.startsWith("/api/media/")
+            }
             className="object-cover object-center"
           />
         </span>

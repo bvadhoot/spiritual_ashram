@@ -15,6 +15,7 @@ import {
   deleteUpload,
   saveUpload,
   StorageNotConfiguredError,
+  UploadTooLargeError,
 } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -133,6 +134,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, image });
   } catch (error) {
+    if (error instanceof UploadTooLargeError) {
+      return NextResponse.json(
+        { ok: false, error: error.message },
+        { status: 413 },
+      );
+    }
     if (error instanceof StorageNotConfiguredError) {
       return NextResponse.json(
         { ok: false, error: error.message },

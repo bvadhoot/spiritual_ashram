@@ -140,6 +140,7 @@ export function Lightbox({
                   alt={current.alt}
                   fill
                   sizes="(min-width: 1024px) 80vw, 96vw"
+                  unoptimized={current.src.startsWith("/api/media/")}
                   className="object-contain"
                   priority
                 />

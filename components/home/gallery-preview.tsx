@@ -30,6 +30,7 @@ export function GalleryPreview({ images }: { images: GalleryImage[] }) {
               src={image.src}
               alt={image.alt}
               fill
+              unoptimized={image.src.startsWith("/api/media/")}
               sizes={
                 index === 0
                   ? "(min-width: 1024px) 36vw, 60vw"

@@ -95,6 +95,7 @@ export function GalleryExplorer({ images }: { images: GalleryImage[] }) {
                 alt={image.alt}
                 fill
                 sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+                unoptimized={image.src.startsWith("/api/media/")}
                 className="object-cover transition-transform duration-700 group-hover:scale-[1.05]"
               />
             </div>

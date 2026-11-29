@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { D1DatabaseLike } from "@/lib/db";
 
 const BLOB_TOKEN = process.env.BLOB_READ_WRITE_TOKEN;
 const R2_PUBLIC_URL = (process.env.R2_PUBLIC_URL ?? "").replace(/\/+$/, "");
@@ -15,19 +16,23 @@ const MEDIA_BINDING = "ASHRAM_MEDIA";
 
 type LocalScope = "public" | "private";
 
-type R2ObjectLike = {
-  json<T>(): Promise<T>;
+type ObjectBody = string | ArrayBuffer | Uint8Array;
+
+type PutOptions = {
+  httpMetadata?: { contentType?: string; cacheControl?: string };
 };
 
-type R2BucketLike = {
-  put(
-    key: string,
-    value: string | ArrayBuffer | Uint8Array,
-    options?: {
-      httpMetadata?: { contentType?: string; cacheControl?: string };
-    },
-  ): Promise<unknown>;
-  get(key: string): Promise<R2ObjectLike | null>;
+/** The part of an R2 object and the D1 adapter that storage reads. */
+type StoredObjectLike = {
+  json<T>(): Promise<T>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  httpMetadata?: { contentType?: string };
+};
+
+/** R2 and D1 implement this shape, so callers never branch on the backend. */
+type ObjectStoreLike = {
+  put(key: string, value: ObjectBody, options?: PutOptions): Promise<unknown>;
+  get(key: string): Promise<StoredObjectLike | null>;
   delete(key: string): Promise<void>;
 };
 
@@ -50,8 +55,108 @@ export function isCloudflareRuntime(): boolean {
   );
 }
 
-let dataBucket: R2BucketLike | null = null;
-let mediaBucket: R2BucketLike | null = null;
+/** D1 caps a row at 2 MB, so uploads are checked before they are written. */
+export const D1_MAX_UPLOAD_BYTES = 1_500_000;
+
+export class UploadTooLargeError extends Error {
+  constructor(
+    message = "This photograph is too large to store. Please choose a smaller image (under 1.5 MB).",
+  ) {
+    super(message);
+    this.name = "UploadTooLargeError";
+  }
+}
+
+function toArrayBuffer(value: ObjectBody): ArrayBuffer {
+  if (typeof value === "string") {
+    return new TextEncoder().encode(value).buffer as ArrayBuffer;
+  }
+  if (value instanceof Uint8Array) {
+    return value.buffer.slice(
+      value.byteOffset,
+      value.byteOffset + value.byteLength,
+    ) as ArrayBuffer;
+  }
+  return value;
+}
+
+function toBodyArrayBuffer(
+  body: ArrayBuffer | Uint8Array | number[],
+): ArrayBuffer {
+  if (body instanceof ArrayBuffer) return body;
+  if (body instanceof Uint8Array) {
+    return body.buffer.slice(
+      body.byteOffset,
+      body.byteOffset + body.byteLength,
+    ) as ArrayBuffer;
+  }
+  return new Uint8Array(body).buffer;
+}
+
+function decodeText(body: ArrayBuffer | Uint8Array | number[]): string {
+  return new TextDecoder().decode(toBodyArrayBuffer(body));
+}
+
+/**
+ * Stores the same keys R2 would hold in the D1 database. The preview Worker has
+ * no R2 bucket, so this is what keeps events, photographs and submissions.
+ */
+class D1ObjectStore implements ObjectStoreLike {
+  constructor(private readonly db: D1DatabaseLike) {}
+
+  async put(
+    key: string,
+    value: ObjectBody,
+    options?: PutOptions,
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO objects (object_key, body, content_type, cache_control, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(object_key) DO UPDATE SET
+           body = excluded.body,
+           content_type = excluded.content_type,
+           cache_control = excluded.cache_control,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(
+        key,
+        toArrayBuffer(value),
+        options?.httpMetadata?.contentType ?? "application/octet-stream",
+        options?.httpMetadata?.cacheControl ?? null,
+        new Date().toISOString(),
+      )
+      .run();
+  }
+
+  async get(key: string): Promise<StoredObjectLike | null> {
+    const row = await this.db
+      .prepare("SELECT body, content_type FROM objects WHERE object_key = ?1")
+      .bind(key)
+      .first<{
+        body: ArrayBuffer | Uint8Array | number[];
+        content_type: string;
+      }>();
+
+    if (!row) return null;
+
+    return {
+      httpMetadata: { contentType: row.content_type },
+      json: async <T>() => JSON.parse(decodeText(row.body)) as T,
+      arrayBuffer: async () => toBodyArrayBuffer(row.body),
+    };
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.db
+      .prepare("DELETE FROM objects WHERE object_key = ?1")
+      .bind(key)
+      .run();
+  }
+}
+
+let dataBucket: ObjectStoreLike | null = null;
+let d1Store: D1ObjectStore | null = null;
 
 let bindingProbe: Promise<Record<string, unknown> | null> | null = null;
 
@@ -81,20 +186,48 @@ function cloudflareEnv(): Promise<Record<string, unknown> | null> {
   return bindingProbe;
 }
 
-async function resolveBinding(name: string): Promise<R2BucketLike | null> {
+async function dataStoreKind(): Promise<"r2" | "d1" | null> {
   const env = await cloudflareEnv();
-  const binding = env?.[name];
-  return (binding as R2BucketLike | undefined) ?? null;
+  if (env?.[DATA_BINDING]) return "r2";
+  return env?.DB ? "d1" : null;
 }
 
-async function dataStore(): Promise<R2BucketLike | null> {
-  if (!dataBucket) dataBucket = await resolveBinding(DATA_BINDING);
-  return dataBucket;
+/**
+ * Content lives in R2 when a bucket is bound, otherwise in D1. The preview
+ * Worker has no R2 bucket, so D1 keeps the admin working without one.
+ */
+async function dataStore(): Promise<ObjectStoreLike | null> {
+  if (dataBucket) return dataBucket;
+
+  const env = await cloudflareEnv();
+  if (env?.[DATA_BINDING]) {
+    dataBucket = env[DATA_BINDING] as ObjectStoreLike;
+    return dataBucket;
+  }
+  if (env?.DB) {
+    d1Store ??= new D1ObjectStore(env.DB as D1DatabaseLike);
+    dataBucket = d1Store;
+    return dataBucket;
+  }
+  return null;
 }
 
-async function mediaStore(): Promise<R2BucketLike | null> {
-  if (!mediaBucket) mediaBucket = await resolveBinding(MEDIA_BINDING);
-  return mediaBucket;
+type MediaTarget = { kind: "r2" | "d1"; store: ObjectStoreLike };
+
+/**
+ * Photographs use ASHRAM_MEDIA when it exists. Without it they share the D1
+ * objects table and are served from /api/media/<filename>.
+ */
+async function mediaTarget(): Promise<MediaTarget | null> {
+  const env = await cloudflareEnv();
+  if (env?.[MEDIA_BINDING]) {
+    return { kind: "r2", store: env[MEDIA_BINDING] as ObjectStoreLike };
+  }
+  if (env?.DB) {
+    d1Store ??= new D1ObjectStore(env.DB as D1DatabaseLike);
+    return { kind: "d1", store: d1Store };
+  }
+  return null;
 }
 
 function localPath(filename: string, scope: LocalScope): string {
@@ -108,7 +241,7 @@ export class StorageNotConfiguredError extends Error {
     super(
       message ??
         (isCloudflareRuntime()
-          ? "Persistent storage is not configured. Bind an R2 bucket to ASHRAM_DATA in wrangler.jsonc so events, festivals and the member list survive deployments."
+          ? "Persistent storage is not configured. Bind the D1 database to DB (or an R2 bucket to ASHRAM_DATA) in wrangler.jsonc so events, festivals and the member list survive deployments."
           : "Persistent storage is not configured. Add BLOB_READ_WRITE_TOKEN to the Vercel project so uploaded images and events survive deployments."),
     );
     this.name = "StorageNotConfiguredError";
@@ -125,10 +258,10 @@ export function hasBlobStorage(): boolean {
  * still cannot save, so the admin banner must not claim storage is configured.
  */
 export async function storageModeAsync(): Promise<
-  "r2" | "blob" | "local" | "unconfigured"
+  "r2" | "d1" | "blob" | "local" | "unconfigured"
 > {
   if (isCloudflareRuntime()) {
-    return (await dataStore()) ? "r2" : "unconfigured";
+    return (await dataStoreKind()) ?? "unconfigured";
   }
   if (BLOB_TOKEN) return "blob";
   return process.env.VERCEL ? "unconfigured" : "local";
@@ -330,22 +463,34 @@ export async function writePrivateJson<T>(
   });
 }
 
-/** Save an uploaded image and return its public URL. */
+/**
+ * Save an uploaded image and return its public URL. With R2 the file lives in
+ * ASHRAM_MEDIA; with D1 it is served back through /api/media/<filename>.
+ */
 export async function saveUpload(file: File, filename: string): Promise<string> {
-  const bucket = await mediaStore();
-  if (bucket) {
-    if (!R2_PUBLIC_URL) {
+  const target = await mediaTarget();
+  if (target) {
+    if (target.kind === "r2" && !R2_PUBLIC_URL) {
       throw new StorageNotConfiguredError(
         "Photograph uploads need a public web address. Set R2_PUBLIC_URL to the public domain of the ASHRAM_MEDIA bucket and redeploy.",
       );
     }
-    await bucket.put(`${UPLOAD_PREFIX}/${filename}`, await file.arrayBuffer(), {
+
+    const bytes = await file.arrayBuffer();
+    if (target.kind === "d1" && bytes.byteLength > D1_MAX_UPLOAD_BYTES) {
+      throw new UploadTooLargeError();
+    }
+
+    await target.store.put(`${UPLOAD_PREFIX}/${filename}`, bytes, {
       httpMetadata: {
         contentType: file.type,
         cacheControl: "public, max-age=31536000, immutable",
       },
     });
-    return `${R2_PUBLIC_URL}/${UPLOAD_PREFIX}/${filename}`;
+
+    return target.kind === "r2"
+      ? `${R2_PUBLIC_URL}/${UPLOAD_PREFIX}/${filename}`
+      : `/api/media/${filename}`;
   }
 
   if (isCloudflareRuntime()) throw new StorageNotConfiguredError();
@@ -380,10 +525,10 @@ export async function deleteUpload(src: string): Promise<void> {
   const filename = src.split("?")[0]?.split("/").pop() ?? "";
   if (!filename) return;
 
-  const bucket = await mediaStore();
-  if (bucket) {
+  const target = await mediaTarget();
+  if (target) {
     try {
-      await bucket.delete(`${UPLOAD_PREFIX}/${filename}`);
+      await target.store.delete(`${UPLOAD_PREFIX}/${filename}`);
     } catch (error) {
       console.error("Storage: could not delete uploaded file", error);
     }
@@ -396,6 +541,28 @@ export async function deleteUpload(src: string): Promise<void> {
     await unlink(path.join(UPLOAD_DIR, filename));
   } catch {
     // Already gone, or never written to disk.
+  }
+}
+
+/** Reads an uploaded photograph back for /api/media/<filename>. */
+export async function readUpload(
+  filename: string,
+): Promise<{ body: ArrayBuffer; contentType: string } | null> {
+  const target = await mediaTarget();
+  if (!target) return null;
+
+  try {
+    const object = await target.store.get(`${UPLOAD_PREFIX}/${filename}`);
+    if (!object) return null;
+
+    return {
+      body: await object.arrayBuffer(),
+      contentType:
+        object.httpMetadata?.contentType ?? "application/octet-stream",
+    };
+  } catch (error) {
+    console.error("Storage: could not read uploaded file", error);
+    return null;
   }
 }
 
