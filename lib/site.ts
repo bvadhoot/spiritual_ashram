@@ -1,3 +1,6 @@
+/** Built-in header portrait, used until the ashram office uploads its own. */
+export const defaultLogoSrc = "/images/guru-logo-v9.webp";
+
 export const site = {
   name: "Poojya Sri Dr. Basavalinga Avadhoota",
   shortName: "Sri Basavalinga Avadhoota Ashram",

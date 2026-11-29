@@ -18,6 +18,14 @@
       "bucket_name": "ashram-media"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ashram-data-db",
+      "database_id": "8a1878cd-1c71-44db-a7ce-85fc50c6f92f",
+      "migrations_dir": "db/migrations"
+    }
+  ],
   "observability": {
     "enabled": true
   }

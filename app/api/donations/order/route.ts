@@ -5,6 +5,10 @@ import { createReference } from "@/lib/utils";
 import { site } from "@/lib/site";
 import { notifySubmission, sendDonationReceipt } from "@/lib/notifications";
 import { upsertMember } from "@/lib/members";
+import {
+  DonationRegisterUnavailableError,
+  recordDonationPledge,
+} from "@/lib/donation-store";
 import { saveSubmission } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -79,12 +83,28 @@ export async function POST(request: Request) {
     ...gift,
   };
 
-  const stored = await saveSubmission("donation", entry);
+  // D1 is the register the office works from. If it is not connected (a local
+  // clone without a binding, or a host without D1), keep the JSON copy so no
+  // pledge is lost.
+  let inRegister = false;
+  try {
+    await recordDonationPledge(gift, reference);
+    inRegister = true;
+  } catch (error) {
+    console.error(
+      error instanceof DonationRegisterUnavailableError
+        ? `Donation: register unavailable (${error.reason}); keeping a JSON copy`
+        : "Donation: register insert failed; keeping a JSON copy",
+      error,
+    );
+  }
+
+  const stored = inRegister ? false : await saveSubmission("donation", entry);
 
   const alert = await notifySubmission("donation", entry);
   const delivered = alert.sent;
 
-  if (!stored && !delivered) {
+  if (!inRegister && !stored && !delivered) {
     return NextResponse.json(
       {
         ok: false,

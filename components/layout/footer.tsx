@@ -17,7 +17,7 @@ const footerLinks = [
   { label: "Contact", href: "/contact" },
 ];
 
-export function Footer() {
+export function Footer({ logoSrc }: { logoSrc?: string }) {
   const year = new Date().getFullYear();
 
   return (
@@ -39,7 +39,7 @@ export function Footer() {
 
       <div className="container-site relative grid gap-12 py-16 sm:grid-cols-2 lg:grid-cols-[1.5fr_0.8fr_1.1fr_1fr] lg:gap-10 lg:py-20">
         <div>
-          <SiteLogo tone="light" />
+          <SiteLogo tone="light" logoSrc={logoSrc} />
           <p className="mt-4 font-telugu-body text-sm text-gold/80">
             {site.teluguName}, {site.teluguPlace}
           </p>

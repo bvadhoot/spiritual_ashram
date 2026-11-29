@@ -7,6 +7,7 @@ import {
   todayKey,
 } from "@/lib/panchang";
 import { getStoredFestivals } from "@/lib/panchang/festival-store";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,17 @@ const CACHE_HEADERS = {
 };
 
 export async function GET(request: Request) {
+  const limited = rateLimit(`panchang:${clientIp(request)}`, 120, 60_000);
+  if (!limited.ok) {
+    return NextResponse.json(
+      { ok: false, error: "Too many panchang requests. Please try again shortly." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(limited.retryAfterSeconds) },
+      },
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const date = searchParams.get("date");
   const month = searchParams.get("month");

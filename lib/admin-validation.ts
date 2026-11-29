@@ -1,8 +1,18 @@
 import type { AlertChannel } from "@/lib/alert-recipients";
+import {
+  DONATION_PAYMENT_MODES,
+  todayInIndiaDate,
+  type DonationPaymentMode,
+} from "@/lib/donations";
 import type { EventCategory } from "@/lib/events";
 import type { GalleryCategory } from "@/lib/gallery";
 import { normalizePhone } from "@/lib/phone";
-import type { FieldErrors, ValidationResult } from "@/lib/validation";
+import { site } from "@/lib/site";
+import {
+  isEmail,
+  type FieldErrors,
+  type ValidationResult,
+} from "@/lib/validation";
 
 export const ADMIN_EVENT_CATEGORIES: EventCategory[] = [
   "Satsang",
@@ -344,4 +354,176 @@ export function slugifyEvent(title: string, date: string): string {
     .replace(/^-|-$/g, "");
 
   return `${base || "ashram-event"}-${date}`;
+}
+
+export interface AdminCashDonationInput {
+  name: string;
+  phone: string;
+  email: string;
+  amount: number;
+  designation: string;
+  mode: "cash" | "cheque";
+  receivedOn: string;
+  transactionRef: string;
+  receiptNo: string;
+  note: string;
+}
+
+/** Cash or cheque gift that the office is entering after receiving it. */
+export function validateCashDonation(
+  input: unknown,
+): ValidationResult<AdminCashDonationInput> {
+  const record =
+    typeof input === "object" && input !== null
+      ? (input as Record<string, unknown>)
+      : {};
+
+  const rawAmount =
+    typeof record.amount === "string" ? Number(record.amount) : record.amount;
+  const amount =
+    typeof rawAmount === "number" && Number.isFinite(rawAmount)
+      ? Math.round(rawAmount)
+      : 0;
+
+  const data: AdminCashDonationInput = {
+    name: text(record.name).slice(0, 80),
+    phone: normalizePhone(text(record.phone)),
+    email: text(record.email).toLowerCase().slice(0, 160),
+    amount,
+    designation: text(record.designation) || site.donation.designations[0],
+    mode: text(record.mode) as "cash" | "cheque",
+    receivedOn: text(record.receivedOn),
+    transactionRef: text(record.transactionRef).slice(0, 80),
+    receiptNo: text(record.receiptNo).slice(0, 40),
+    note: text(record.note).slice(0, 300),
+  };
+
+  const errors: FieldErrors<AdminCashDonationInput> = {};
+
+  if (data.name.length < 2) {
+    errors.name = "Please enter the donor's name.";
+  }
+  if (data.phone) {
+    const digits = data.phone.replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 15) {
+      errors.phone = "Enter a full phone number, or leave it blank.";
+    }
+  }
+  if (data.email && !isEmail(data.email)) {
+    errors.email = "Please enter a valid email address, or leave it blank.";
+  }
+  if (data.amount < 1) {
+    errors.amount = "Please enter the amount received.";
+  } else if (data.amount > site.donation.max) {
+    errors.amount = `For gifts above ₹${site.donation.max.toLocaleString("en-IN")}, please record the bank transfer instead.`;
+  }
+  if (
+    !(site.donation.designations as readonly string[]).includes(data.designation)
+  ) {
+    errors.designation = "Please choose a seva.";
+  }
+  if (data.mode !== "cash" && data.mode !== "cheque") {
+    errors.mode = "Choose cash or cheque.";
+  }
+  if (!isValidCalendarDate(data.receivedOn)) {
+    errors.receivedOn = "Please choose the date the gift was received.";
+  } else if (data.receivedOn > todayInIndiaDate()) {
+    errors.receivedOn = "The received date cannot be in the future.";
+  }
+  if (data.mode === "cheque" && data.transactionRef.length < 2) {
+    errors.transactionRef = "Add the cheque number or transaction reference.";
+  }
+
+  return Object.keys(errors).length > 0
+    ? { ok: false, errors }
+    : { ok: true, data };
+}
+
+export interface AdminDonationReceiptInput {
+  mode: DonationPaymentMode;
+  transactionRef: string;
+  receivedOn: string;
+  receiptNo: string;
+  note: string;
+}
+
+/** Confirms that a pledged gift has reached the ashram. */
+export function validateDonationReceipt(
+  input: unknown,
+): ValidationResult<AdminDonationReceiptInput> {
+  const record =
+    typeof input === "object" && input !== null
+      ? (input as Record<string, unknown>)
+      : {};
+
+  const data: AdminDonationReceiptInput = {
+    mode: text(record.mode) as DonationPaymentMode,
+    transactionRef: text(record.transactionRef).slice(0, 80),
+    receivedOn: text(record.receivedOn),
+    receiptNo: text(record.receiptNo).slice(0, 40),
+    note: text(record.note).slice(0, 300),
+  };
+
+  const errors: FieldErrors<AdminDonationReceiptInput> = {};
+
+  if (!DONATION_PAYMENT_MODES.includes(data.mode)) {
+    errors.mode = "Choose how the gift was received.";
+  }
+  if (!isValidCalendarDate(data.receivedOn)) {
+    errors.receivedOn = "Please choose the date the gift was received.";
+  } else if (data.receivedOn > todayInIndiaDate()) {
+    errors.receivedOn = "The received date cannot be in the future.";
+  }
+  if (data.mode === "cheque" && data.transactionRef.length < 2) {
+    errors.transactionRef = "Add the cheque number.";
+  }
+
+  return Object.keys(errors).length > 0
+    ? { ok: false, errors }
+    : { ok: true, data };
+}
+
+export interface AdminDonationCancellationInput {
+  reason: string;
+}
+
+export function validateDonationCancellation(
+  input: unknown,
+): ValidationResult<AdminDonationCancellationInput> {
+  const record =
+    typeof input === "object" && input !== null
+      ? (input as Record<string, unknown>)
+      : {};
+
+  const data: AdminDonationCancellationInput = {
+    reason: text(record.reason).slice(0, 300),
+  };
+
+  const errors: FieldErrors<AdminDonationCancellationInput> = {};
+
+  if (data.reason.length < 3) {
+    errors.reason = "Please write why this gift is being cancelled.";
+  }
+
+  return Object.keys(errors).length > 0
+    ? { ok: false, errors }
+    : { ok: true, data };
+}
+
+export interface AdminDonationNoteInput {
+  note: string;
+}
+
+export function validateDonationNote(
+  input: unknown,
+): ValidationResult<AdminDonationNoteInput> {
+  const record =
+    typeof input === "object" && input !== null
+      ? (input as Record<string, unknown>)
+      : {};
+
+  return {
+    ok: true,
+    data: { note: text(record.note).slice(0, 300) },
+  };
 }

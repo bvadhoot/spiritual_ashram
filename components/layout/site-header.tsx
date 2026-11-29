@@ -16,7 +16,7 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function SiteHeader() {
+export function SiteHeader({ logoSrc }: { logoSrc?: string }) {
   const pathname = usePathname();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -47,7 +47,7 @@ export function SiteHeader() {
       )}
     >
       <div className="container-site flex h-[4.5rem] items-center justify-between gap-4 sm:h-20">
-        <SiteLogo compact className="min-w-0 shrink" />
+        <SiteLogo compact logoSrc={logoSrc} className="min-w-0 shrink" />
 
         <nav aria-label="Primary" className="hidden items-center gap-5 lg:flex xl:gap-7">
           {site.nav.map((item) => {

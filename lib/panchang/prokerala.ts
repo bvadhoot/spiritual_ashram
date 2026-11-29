@@ -10,6 +10,7 @@ import type { PanchangDay } from "./types";
 const TOKEN_URL = "https://api.prokerala.com/token";
 const PANCHANG_URL = "https://api.prokerala.com/v2/astrology/panchang";
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 500;
 
 let tokenCache: { value: string; expiresAt: number } | null = null;
 const panchangCache = new Map<
@@ -166,6 +167,10 @@ export async function getProkeralaPanchang(
       source: "prokerala",
     };
 
+    if (panchangCache.size >= CACHE_MAX_ENTRIES) {
+      const oldest = panchangCache.keys().next().value;
+      if (oldest) panchangCache.delete(oldest);
+    }
     panchangCache.set(date, {
       value: parsed,
       expiresAt: Date.now() + CACHE_TTL_MS,

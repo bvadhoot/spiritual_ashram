@@ -6,6 +6,7 @@ import { getActiveAlertRecipients } from "@/lib/alert-recipients";
 import { getMembers, type Member } from "@/lib/members";
 import { isCloudflareRuntime } from "@/lib/storage";
 import { maskPhone, normalizePhone } from "@/lib/phone";
+import { rateLimit } from "@/lib/rate-limit";
 import { site } from "@/lib/site";
 
 export type MessageChannel = "sms" | "whatsapp";
@@ -106,6 +107,12 @@ function field(entry: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function redactPii(value: string): string {
+  return value
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]{2,}/g, "[email]")
+    .replace(/\+?\d[\d\s()-]{7,}\d/g, "[phone]");
+}
+
 function submissionSummary(
   kind: SubmissionKind,
   entry: Record<string, unknown>,
@@ -153,7 +160,7 @@ export async function notifySubmission(
       type: `${kind}-received`,
       status: "webhook-not-configured",
       alertSubject,
-      summary,
+      summary: redactPii(summary),
       reference: field(entry, "reference"),
     });
     return { sent: false, configured: false };
@@ -289,6 +296,16 @@ export async function sendMessage(
       ok: false,
       provider: "none",
       error: "A valid phone number is required.",
+    };
+  }
+
+  const messageLimit = rateLimit(`message:${channel}:${to}`, 2, 10 * 60 * 1000);
+  if (!messageLimit.ok) {
+    return {
+      channel,
+      ok: false,
+      provider: "none",
+      error: "Too many messages to this number. Please try again later.",
     };
   }
 

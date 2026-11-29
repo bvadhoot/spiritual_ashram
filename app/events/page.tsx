@@ -18,6 +18,7 @@ import {
   upcomingFestivalsWith,
 } from "@/lib/panchang";
 import { getStoredFestivals } from "@/lib/panchang/festival-store";
+import { serializeJsonLd } from "@/lib/structured-data";
 import { site } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -267,7 +268,7 @@ export default async function EventsPage() {
 
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(eventSchema) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(eventSchema) }}
       />
     </>
   );

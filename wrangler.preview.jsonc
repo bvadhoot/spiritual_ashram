@@ -8,6 +8,14 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ashram-data-db-preview",
+      "database_id": "91c6bc04-e981-474e-9ef4-b6031e68dcb3",
+      "migrations_dir": "db/migrations"
+    }
+  ],
   "observability": {
     "enabled": true
   }

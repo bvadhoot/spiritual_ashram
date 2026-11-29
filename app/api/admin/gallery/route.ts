@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin-auth";
 import { validateGalleryMeta } from "@/lib/admin-validation";
+import { hasValidImageSignature } from "@/lib/image-signature";
 import type { GalleryImage } from "@/lib/gallery";
 import {
   addStoredGalleryImage,
@@ -83,6 +84,13 @@ export async function POST(request: Request) {
         ok: false,
         error: "Please use a JPEG, PNG or WebP photograph.",
       },
+      { status: 422 },
+    );
+  }
+
+  if (!(await hasValidImageSignature(file))) {
+    return NextResponse.json(
+      { ok: false, error: "That file is not a valid JPEG, PNG or WebP image." },
       { status: 422 },
     );
   }

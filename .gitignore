@@ -59,6 +59,8 @@ _scratch/
 
 # Client documents kept out of the code repository
 *.docx
+# This remediation report is explicitly tracked and shared with the repo.
+!docs/Security Remediation and Deployment Report.docx
 
 # Local admin credentials (never commit)
 .admin-credentials.local

@@ -11,6 +11,8 @@ import { Footer } from "@/components/layout/footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { TopBar } from "@/components/layout/top-bar";
 import { site } from "@/lib/site";
+import { getSiteLogoSource } from "@/lib/site-branding";
+import { serializeJsonLd } from "@/lib/structured-data";
 
 const playfair = Playfair_Display({
   subsets: ["latin"],
@@ -162,9 +164,13 @@ const structuredData = {
   ],
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // The office can replace the portrait from the admin studio; every page reads
+  // the current choice here so the header and footer never drift apart.
+  const logoSrc = await getSiteLogoSource();
+
   return (
     <html
       lang="en-IN"
@@ -176,13 +182,13 @@ export default function RootLayout({
         </a>
         <DonationProvider>
           <TopBar />
-          <SiteHeader />
+          <SiteHeader logoSrc={logoSrc} />
           <main id="main-content">{children}</main>
-          <Footer />
+          <Footer logoSrc={logoSrc} />
         </DonationProvider>
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }}
         />
       </body>
     </html>

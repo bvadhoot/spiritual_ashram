@@ -9,17 +9,21 @@ import {
   Camera,
   Database,
   ExternalLink,
+  HandCoins,
   ImageIcon,
   ImagePlus,
   LayoutDashboard,
   Megaphone,
   Music2,
   ShieldCheck,
+  UserRound,
   Users,
 } from "lucide-react";
 import { AdminAartiForm } from "@/components/admin/admin-aarti-form";
 import { AdminAartiList } from "@/components/admin/admin-aarti-list";
 import { AdminAlertRecipients } from "@/components/admin/admin-alert-recipients";
+import { AdminBranding } from "@/components/admin/admin-branding";
+import { AdminDonations } from "@/components/admin/admin-donations";
 import { AdminEventForm } from "@/components/admin/admin-event-form";
 import { AdminEventList } from "@/components/admin/admin-event-list";
 import { AdminFestivalManager } from "@/components/admin/admin-festival-manager";
@@ -30,6 +34,13 @@ import { AdminLogout } from "@/components/admin/admin-logout";
 import { getAllAartiTracks, getStoredAartiTracks } from "@/lib/aarti-store";
 import { getAdminSession, isAdminConfigured } from "@/lib/admin-auth";
 import { getAllAlertRecipients } from "@/lib/alert-recipients";
+import {
+  parseDonationMonth,
+  parseDonationPage,
+  parseDonationQuery,
+  parseDonationStatus,
+} from "@/lib/donations";
+import { getDonationRegisterView } from "@/lib/donation-store";
 import { getAllEvents, getStoredEvents, todayInIndia } from "@/lib/events";
 import {
   getAllGalleryImages,
@@ -38,6 +49,8 @@ import {
 import { getMemberCount } from "@/lib/members";
 import { messagingProviderLabel } from "@/lib/notifications";
 import { festivalAdminView } from "@/lib/panchang";
+import { defaultLogoSrc } from "@/lib/site";
+import { getSiteBranding } from "@/lib/site-branding";
 import { getStoredFestivals } from "@/lib/panchang/festival-store";
 import { storageModeAsync } from "@/lib/storage";
 
@@ -51,10 +64,12 @@ export const metadata: Metadata = {
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "events", label: "Events", icon: CalendarDays },
+  { id: "donations", label: "Donations", icon: HandCoins },
   { id: "gallery", label: "Gallery", icon: ImageIcon },
   { id: "aarti", label: "Aarti & Bhajans", icon: Music2 },
   { id: "calendar", label: "Calendar", icon: CalendarRange },
   { id: "alerts", label: "Alert numbers", icon: BellRing },
+  { id: "branding", label: "Logo & portrait", icon: UserRound },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -119,13 +134,29 @@ function QuickLink({
 export default async function AdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; tab?: string }>;
+  searchParams: Promise<{
+    month?: string;
+    tab?: string;
+    dstatus?: string;
+    dmonth?: string;
+    dq?: string;
+    dpage?: string;
+  }>;
 }) {
   const session = await getAdminSession();
 
   if (!session) {
     return <AdminLogin configured={isAdminConfigured()} />;
   }
+
+  const params = await searchParams;
+  const tab = resolveTab(params.tab);
+  const donationFilters = {
+    status: parseDonationStatus(params.dstatus),
+    month: parseDonationMonth(params.dmonth),
+    query: parseDonationQuery(params.dq),
+    page: parseDonationPage(params.dpage),
+  };
 
   const [
     events,
@@ -137,6 +168,8 @@ export default async function AdminPage({
     storedTracks,
     storedFestivals,
     alertRecipients,
+    branding,
+    donations,
   ] = await Promise.all([
     getAllEvents(),
     getStoredEvents(),
@@ -147,13 +180,13 @@ export default async function AdminPage({
     getStoredAartiTracks(),
     getStoredFestivals(),
     getAllAlertRecipients(),
+    getSiteBranding(),
+    getDonationRegisterView(donationFilters),
   ]);
 
   const storage = await storageModeAsync();
   const messaging = messagingProviderLabel();
 
-  const params = await searchParams;
-  const tab = resolveTab(params.tab);
   const requestedMonth =
     typeof params.month === "string" ? params.month : "";
   const monthKey = /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)
@@ -163,6 +196,12 @@ export default async function AdminPage({
     zone: "Asia/Kolkata",
   });
   const monthLabel = monthStart.setLocale("en-IN").toFormat("LLLL yyyy");
+  const donationMonthLabel = DateTime.fromISO(
+    `${todayInIndia().slice(0, 7)}-01`,
+    { zone: "Asia/Kolkata" },
+  )
+    .setLocale("en-IN")
+    .toFormat("LLLL yyyy");
   const previousMonth = monthStart.minus({ months: 1 }).toFormat("yyyy-MM");
   const nextMonth = monthStart.plus({ months: 1 }).toFormat("yyyy-MM");
   const festivals = festivalAdminView(monthKey, storedFestivals);
@@ -279,10 +318,22 @@ export default async function AdminPage({
                 description="Add a satsang, festival or camp to the public calendar and alert devotees."
               />
               <QuickLink
+                href="/admin?tab=donations"
+                icon={<HandCoins className="h-4 w-4" aria-hidden="true" />}
+                title="Open the donation register"
+                description="Confirm gifts, record cash and cheque offerings, and export the register."
+              />
+              <QuickLink
                 href="/admin?tab=gallery"
                 icon={<ImagePlus className="h-4 w-4" aria-hidden="true" />}
                 title="Add photographs"
                 description="Upload images to the public gallery, feature one on the homepage."
+              />
+              <QuickLink
+                href="/admin?tab=branding"
+                icon={<UserRound className="h-4 w-4" aria-hidden="true" />}
+                title="Change the portrait"
+                description="Upload the Guru's photograph shown in the header and footer of every page."
               />
               <QuickLink
                 href="/admin?tab=aarti"
@@ -369,6 +420,16 @@ export default async function AdminPage({
           </div>
         ) : null}
 
+        {tab === "donations" ? (
+          <div className="mt-8">
+            <AdminDonations
+              view={donations}
+              filters={donationFilters}
+              monthLabel={donationMonthLabel}
+            />
+          </div>
+        ) : null}
+
         {tab === "gallery" ? (
           <div className="mt-8">
             <div className="grid gap-6 lg:grid-cols-2">
@@ -430,6 +491,22 @@ export default async function AdminPage({
               nextMonth={nextMonth}
               today={todayInIndia()}
               festivals={festivals}
+            />
+          </div>
+        ) : null}
+
+        {tab === "branding" ? (
+          <div className="mt-8">
+            <AdminBranding
+              currentSrc={branding?.logo ?? defaultLogoSrc}
+              isCustom={Boolean(branding)}
+              updatedLabel={
+                branding
+                  ? DateTime.fromISO(branding.updatedAt, {
+                      zone: "Asia/Kolkata",
+                    }).toLocaleString(DateTime.DATETIME_MED)
+                  : null
+              }
             />
           </div>
         ) : null}
